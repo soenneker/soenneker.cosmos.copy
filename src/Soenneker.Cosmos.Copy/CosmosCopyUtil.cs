@@ -48,21 +48,20 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
 
             if (_logger.IsEnabled(LogLevel.Information))
             {
-                List<ContainerCopyConfig> excluded = configDict.Values.Where(c => c.Exclude)
-                                                               .ToList();
-                if (excluded.Count > 0)
+                List<string>? excluded = null;
+                List<string>? custom = null;
+                foreach (ContainerCopyConfig config in configDict.Values)
                 {
-                    _logger.LogInformation("Excluding {count} container(s) from copy: {containers}", excluded.Count,
-                        string.Join(", ", excluded.Select(c => c.ContainerName)));
+                    if (config.Exclude)
+                        (excluded ??= []).Add(config.ContainerName);
+                    else if (config.CutoffUtc.HasValue)
+                        (custom ??= []).Add($"{config.ContainerName} (cutoff: {config.CutoffUtc})");
                 }
 
-                List<ContainerCopyConfig> withCustomCutoff = configDict.Values.Where(c => !c.Exclude && c.CutoffUtc.HasValue)
-                                                                       .ToList();
-                if (withCustomCutoff.Count > 0)
-                {
-                    _logger.LogInformation("Containers with custom cutoff times: {containers}",
-                        string.Join(", ", withCustomCutoff.Select(c => $"{c.ContainerName} (cutoff: {c.CutoffUtc})")));
-                }
+                if (excluded is not null)
+                    _logger.LogInformation("Excluding {count} container(s) from copy: {containers}", excluded.Count, string.Join(", ", excluded));
+                if (custom is not null)
+                    _logger.LogInformation("Containers with custom cutoff times: {containers}", string.Join(", ", custom));
             }
         }
 
@@ -168,7 +167,8 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
             FeedResponse<JsonElement> page = await feedIterator.ReadNextAsync(cancellationToken)
                                                                .NoSync();
 
-            _logger.LogInformation("Processing page {pageIndex} with {count} items from {sourceContainer}", pageIndex, page.Count, sourceContainerName);
+            if (_logger.IsEnabled(LogLevel.Information))
+                _logger.LogInformation("Processing page {pageIndex} with {count} items from {sourceContainer}", pageIndex, page.Count, sourceContainerName);
             // Keep workers busy as individual writes finish, and settle them before releasing this page.
             await Parallel.ForEachAsync(page.Resource, parallelOptions, copyItem).NoSync();
             copied += page.Count;
