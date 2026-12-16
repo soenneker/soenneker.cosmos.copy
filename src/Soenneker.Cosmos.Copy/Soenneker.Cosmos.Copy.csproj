@@ -46,6 +46,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Cosmos.Suite" Version="11.0.3654" />
+        <PackageReference Include="Soenneker.Cosmos.Suite" Version="11.0.3655" />
     </ItemGroup>
 </Project>
