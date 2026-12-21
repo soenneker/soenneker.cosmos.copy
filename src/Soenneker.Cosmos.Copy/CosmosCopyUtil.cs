@@ -17,6 +17,10 @@ namespace Soenneker.Cosmos.Copy;
 
 public sealed class CosmosCopyUtil : ICosmosCopyUtil
 {
+    private static readonly Action<ILogger, int, int, string, Exception?> _logPage =
+        LoggerMessage.Define<int, int, string>(LogLevel.Information, default, "Processing page {pageIndex} with {count} items from {sourceContainer}",
+            new LogDefineOptions { SkipEnabledCheck = true });
+
     private readonly ILogger<CosmosCopyUtil> _logger;
     private readonly ICosmosContainerUtil _containerUtil;
     private readonly ICosmosContainerSetupUtil _containerSetupUtil;
@@ -37,8 +41,9 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
         if (IsSameDatabase(sourceEndpoint, sourceDatabaseName, destinationEndpoint, destinationDatabaseName))
             throw new InvalidOperationException("The source and destination databases must be different because the destination is cleared before copying.");
 
-        _logger.LogInformation("Starting CopyDatabase from {sourceDb} to {destDb}. Global cutoff: {cutoff}", sourceDatabaseName, destinationDatabaseName,
-            cutoffUtc);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Starting CopyDatabase from {sourceDb} to {destDb}. Global cutoff: {cutoff}", sourceDatabaseName, destinationDatabaseName,
+                cutoffUtc);
 
         // Build a dictionary for quick lookup of container configurations (case-insensitive)
         Dictionary<string, ContainerCopyConfig>? configDict = null;
@@ -68,7 +73,8 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
         await _containerUtil.DeleteAll(destinationEndpoint, destinationAccountKey, destinationDatabaseName, cancellationToken)
                             .NoSync();
 
-        _logger.LogInformation("Finished deleting containers in destination database {destDb}", destinationDatabaseName);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Finished deleting containers in destination database {destDb}", destinationDatabaseName);
 
         // Enumerate source containers, create in dest, then copy contents
         IReadOnlyList<ContainerProperties> sourceContainers = await _containerUtil
@@ -82,7 +88,8 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
             {
                 if (config.Exclude)
                 {
-                    _logger.LogInformation("Skipping excluded container: {container}", props.Id);
+                    if (_logger.IsEnabled(LogLevel.Information))
+                        _logger.LogInformation("Skipping excluded container: {container}", props.Id);
                     continue;
                 }
 
@@ -101,7 +108,8 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
             }
         }
 
-        _logger.LogInformation("Completed CopyDatabase from {sourceDb} to {destDb}", sourceDatabaseName, destinationDatabaseName);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Completed CopyDatabase from {sourceDb} to {destDb}", sourceDatabaseName, destinationDatabaseName);
     }
 
     private static bool IsSameDatabase(string sourceEndpoint, string sourceDatabaseName, string destinationEndpoint, string destinationDatabaseName)
@@ -120,8 +128,9 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(numTasks, 1);
 
-        _logger.LogInformation("Starting CopyContainer from {sourceDb}/{sourceContainer} to {destDb}/{destContainer}. Cutoff: {cutoff}", sourceDatabaseName,
-            sourceContainerName, destinationDatabaseName, destinationContainerName, cutoffUtc);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Starting CopyContainer from {sourceDb}/{sourceContainer} to {destDb}/{destContainer}. Cutoff: {cutoff}", sourceDatabaseName,
+                sourceContainerName, destinationDatabaseName, destinationContainerName, cutoffUtc);
 
 
         Microsoft.Azure.Cosmos.Container sourceContainer = await _containerUtil
@@ -168,15 +177,22 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
                                                                .NoSync();
 
             if (_logger.IsEnabled(LogLevel.Information))
-                _logger.LogInformation("Processing page {pageIndex} with {count} items from {sourceContainer}", pageIndex, page.Count, sourceContainerName);
+                _logPage(_logger, pageIndex, page.Count, sourceContainerName, null);
+            if (page.Count == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                continue;
+            }
+
             // Keep workers busy as individual writes finish, and settle them before releasing this page.
             await Parallel.ForEachAsync(page.Resource, parallelOptions, copyItem).NoSync();
             copied += page.Count;
         }
 
         TimeSpan duration = DateTimeOffset.UtcNow - startedAt;
-        _logger.LogInformation("Completed CopyContainer to {destDb}/{destContainer}. Total items copied: {copied}. Duration: {duration}",
-            destinationDatabaseName, destinationContainerName, copied, duration);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Completed CopyContainer to {destDb}/{destContainer}. Total items copied: {copied}. Duration: {duration}",
+                destinationDatabaseName, destinationContainerName, copied, duration);
     }
 
 }
