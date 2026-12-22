@@ -17,6 +17,46 @@ namespace Soenneker.Cosmos.Copy;
 
 public sealed class CosmosCopyUtil : ICosmosCopyUtil
 {
+    private static readonly Action<ILogger, string, string, DateTimeOffset?, Exception?> _logCopyDatabase =
+        LoggerMessage.Define<string, string, DateTimeOffset?>(LogLevel.Information, default,
+            "Starting CopyDatabase from {sourceDb} to {destDb}. Global cutoff: {cutoff}");
+
+    private static readonly Action<ILogger, int, string, Exception?> _logExcluded =
+        LoggerMessage.Define<int, string>(LogLevel.Information, default,
+            "Excluding {count} container(s) from copy: {containers}");
+
+    private static readonly Action<ILogger, string, Exception?> _logCustomCutoffs =
+        LoggerMessage.Define<string>(LogLevel.Information, default,
+            "Containers with custom cutoff times: {containers}");
+
+    private static readonly Action<ILogger, string, Exception?> _logContainersDeleted =
+        LoggerMessage.Define<string>(LogLevel.Information, default,
+            "Finished deleting containers in destination database {destDb}");
+
+    private static readonly Action<ILogger, string, Exception?> _logSkipped =
+        LoggerMessage.Define<string>(LogLevel.Information, default,
+            "Skipping excluded container: {container}");
+
+    private static readonly Action<ILogger, string, string, Exception?> _logDatabaseCopied =
+        LoggerMessage.Define<string, string>(LogLevel.Information, default,
+            "Completed CopyDatabase from {sourceDb} to {destDb}");
+
+    private static readonly Action<ILogger, string, string, string, string, DateTimeOffset?, Exception?> _logCopyContainer =
+        LoggerMessage.Define<string, string, string, string, DateTimeOffset?>(LogLevel.Information, default,
+            "Starting CopyContainer from {sourceDb}/{sourceContainer} to {destDb}/{destContainer}. Cutoff: {cutoff}");
+
+    private static readonly Action<ILogger, string, Exception?> _logQuery =
+        LoggerMessage.Define<string>(LogLevel.Debug, default,
+            "Querying source with: {query}");
+
+    private static readonly Action<ILogger, DateTimeOffset?, Exception?> _logCutoff =
+        LoggerMessage.Define<DateTimeOffset?>(LogLevel.Debug, default,
+            "Applied cutoff parameter: {cutoff}");
+
+    private static readonly Action<ILogger, string, string, long, TimeSpan, Exception?> _logContainerCopied =
+        LoggerMessage.Define<string, string, long, TimeSpan>(LogLevel.Information, default,
+            "Completed CopyContainer to {destDb}/{destContainer}. Total items copied: {copied}. Duration: {duration}");
+
     private static readonly Action<ILogger, int, int, string, Exception?> _logPage =
         LoggerMessage.Define<int, int, string>(LogLevel.Information, default, "Processing page {pageIndex} with {count} items from {sourceContainer}",
             new LogDefineOptions { SkipEnabledCheck = true });
@@ -42,8 +82,8 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
             throw new InvalidOperationException("The source and destination databases must be different because the destination is cleared before copying.");
 
         if (_logger.IsEnabled(LogLevel.Information))
-            _logger.LogInformation("Starting CopyDatabase from {sourceDb} to {destDb}. Global cutoff: {cutoff}", sourceDatabaseName, destinationDatabaseName,
-                cutoffUtc);
+            _logCopyDatabase(_logger, sourceDatabaseName, destinationDatabaseName,
+                cutoffUtc, null);
 
         // Build a dictionary for quick lookup of container configurations (case-insensitive)
         Dictionary<string, ContainerCopyConfig>? configDict = null;
@@ -64,9 +104,9 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
                 }
 
                 if (excluded is not null)
-                    _logger.LogInformation("Excluding {count} container(s) from copy: {containers}", excluded.Count, string.Join(", ", excluded));
+                    _logExcluded(_logger, excluded.Count, string.Join(", ", excluded), null);
                 if (custom is not null)
-                    _logger.LogInformation("Containers with custom cutoff times: {containers}", string.Join(", ", custom));
+                    _logCustomCutoffs(_logger, string.Join(", ", custom), null);
             }
         }
 
@@ -74,7 +114,7 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
                             .NoSync();
 
         if (_logger.IsEnabled(LogLevel.Information))
-            _logger.LogInformation("Finished deleting containers in destination database {destDb}", destinationDatabaseName);
+            _logContainersDeleted(_logger, destinationDatabaseName, null);
 
         // Enumerate source containers, create in dest, then copy contents
         IReadOnlyList<ContainerProperties> sourceContainers = await _containerUtil
@@ -89,7 +129,7 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
                 if (config.Exclude)
                 {
                     if (_logger.IsEnabled(LogLevel.Information))
-                        _logger.LogInformation("Skipping excluded container: {container}", props.Id);
+                        _logSkipped(_logger, props.Id, null);
                     continue;
                 }
 
@@ -109,7 +149,7 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
         }
 
         if (_logger.IsEnabled(LogLevel.Information))
-            _logger.LogInformation("Completed CopyDatabase from {sourceDb} to {destDb}", sourceDatabaseName, destinationDatabaseName);
+            _logDatabaseCopied(_logger, sourceDatabaseName, destinationDatabaseName, null);
     }
 
     private static bool IsSameDatabase(string sourceEndpoint, string sourceDatabaseName, string destinationEndpoint, string destinationDatabaseName)
@@ -129,8 +169,8 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
         ArgumentOutOfRangeException.ThrowIfLessThan(numTasks, 1);
 
         if (_logger.IsEnabled(LogLevel.Information))
-            _logger.LogInformation("Starting CopyContainer from {sourceDb}/{sourceContainer} to {destDb}/{destContainer}. Cutoff: {cutoff}", sourceDatabaseName,
-                sourceContainerName, destinationDatabaseName, destinationContainerName, cutoffUtc);
+            _logCopyContainer(_logger, sourceDatabaseName,
+                sourceContainerName, destinationDatabaseName, destinationContainerName, cutoffUtc, null);
 
 
         Microsoft.Azure.Cosmos.Container sourceContainer = await _containerUtil
@@ -149,7 +189,7 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
 
         string queryText = cutoffUtc.HasValue ? "SELECT * FROM c WHERE c.createdAt >= @cutoff" : "SELECT * FROM c";
         if (_logger.IsEnabled(LogLevel.Debug))
-            _logger.LogDebug("Querying source with: {query}", queryText);
+            _logQuery(_logger, queryText, null);
 
         var queryDef = new QueryDefinition(queryText);
 
@@ -157,7 +197,7 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
         {
             queryDef.WithParameter("@cutoff", cutoffUtc.Value);
             if (_logger.IsEnabled(LogLevel.Debug))
-                _logger.LogDebug("Applied cutoff parameter: {cutoff}", cutoffUtc);
+                _logCutoff(_logger, cutoffUtc, null);
         }
 
         using FeedIterator<JsonElement>? feedIterator = sourceContainer.GetItemQueryIterator<JsonElement>(queryDef);
@@ -191,8 +231,7 @@ public sealed class CosmosCopyUtil : ICosmosCopyUtil
 
         TimeSpan duration = DateTimeOffset.UtcNow - startedAt;
         if (_logger.IsEnabled(LogLevel.Information))
-            _logger.LogInformation("Completed CopyContainer to {destDb}/{destContainer}. Total items copied: {copied}. Duration: {duration}",
-                destinationDatabaseName, destinationContainerName, copied, duration);
+            _logContainerCopied(_logger, destinationDatabaseName, destinationContainerName, copied, duration, null);
     }
 
 }
